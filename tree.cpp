@@ -95,17 +95,21 @@ ProductTree& ProductTree::operator=(ProductTree&& other) noexcept {
 ProductTree::~ProductTree() = default;
 
 std::unique_ptr<ProductTree::Node>* ProductTree::findSlot(const Product& key) noexcept {
+    // Follow the owning pointer so callers can replace it, including root_.
     auto* slot = &root_;
-    while (*slot && *(*slot)->product != key) {
-        slot = key < *(*slot)->product ? &(*slot)->left : &(*slot)->right;
+    while (*slot) {
+        Node& node = **slot;
+        const Product& current = *node.product;
+        if (key == current) break;
+        slot = key < current ? &node.left : &node.right;
     }
     return slot;
 }
 
 bool ProductTree::insert(const Product& product) {
-    auto* slot = findSlot(product);
-    if (*slot) return false;
-    *slot = std::make_unique<Node>(product);
+    auto& owner = *findSlot(product);
+    if (owner) return false;
+    owner = std::make_unique<Node>(product);
     ++size_;
     return true;
 }
@@ -120,17 +124,20 @@ Selection::Observer ProductTree::find(const Product& key) const noexcept {
 }
 
 bool ProductTree::remove(const Product& key) noexcept {
-    auto* slot = findSlot(key);
-    if (!*slot) return false;
-    if (!(*slot)->left || !(*slot)->right) {
-        auto removed = std::move(*slot);
-        *slot = removed->left ? std::move(removed->left) : std::move(removed->right);
+    auto& owner = *findSlot(key);
+    if (!owner) return false;
+    if (!owner->left || !owner->right) {
+        auto removed = std::move(owner);
+        owner = removed->left ? std::move(removed->left) : std::move(removed->right);
     } else {
-        auto* successor = &(*slot)->right;
-        while ((*successor)->left) successor = &(*successor)->left;
-        auto removed = std::move(*successor);
-        (*slot)->product = std::move(removed->product);
-        *successor = std::move(removed->right);
+        auto* successor_slot = &owner->right;
+        while ((*successor_slot)->left) {
+            successor_slot = &(*successor_slot)->left;
+        }
+        // The leftmost node has no left child, but it can have a right child.
+        auto successor = std::move(*successor_slot);
+        owner->product = std::move(successor->product);
+        *successor_slot = std::move(successor->right);
     }
     --size_;
     return true;
